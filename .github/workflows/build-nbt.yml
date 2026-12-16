@@ -1,0 +1,99 @@
+name: BMW Light Show NBT Package
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-nbt.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout BMW Light Show
+        uses: actions/checkout@v4
+        with:
+          path: app
+          persist-credentials: false
+
+      - name: Read SDK version
+        id: pins
+        run: |
+          echo "sdk=$(cat app/release/sdk.ref)" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout NBT SDK
+        uses: actions/checkout@v4
+        with:
+          repository: NBTFoundry/sdk
+          ref: ${{ steps.pins.outputs.sdk }}
+          path: sdk
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Checkout NBT Manager
+        uses: actions/checkout@v4
+        with:
+          repository: NBTFoundry/manager
+          ref: c66e3a62a088c282f17fd0dd3274967c7b4e6696
+          path: manager
+          persist-credentials: false
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y openssl zstd
+
+      - name: Build NBT toolchain
+        run: make -C sdk toolchain
+
+      - name: Build BMW Light Show
+        run: make -C app -j2 module
+
+      - name: Generate temporary developer key
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/signing"
+          mkdir -p output
+
+          openssl genpkey \
+            -algorithm RSA \
+            -pkeyopt rsa_keygen_bits:3072 \
+            -out "$RUNNER_TEMP/signing/private.pem"
+
+          openssl pkey \
+            -in "$RUNNER_TEMP/signing/private.pem" \
+            -pubout \
+            -out output/developer-public.pem
+
+      - name: Create signed NBT package
+        run: |
+          make -C app package \
+            APP_KEY="$RUNNER_TEMP/signing/private.pem" \
+            APP_VERSION=4.0.0 \
+            APP_SEQ=4000000
+
+          cp app/build/myapp-4.0.0.nbt \
+            output/BMW-Light-Show-4.0.0-Preview.nbt
+
+      - name: Remove private key
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/signing"
+
+      - name: Generate checksums
+        run: |
+          cd output
+          sha256sum *.nbt *.pem > SHA256SUMS.txt
+
+      - name: Upload NBT installation package
+        uses: actions/upload-artifact@v4
+        with:
+          name: BMW-Light-Show-4.0.0-NBT
+          path: output/
+          if-no-files-found: error
+          retention-days: 30
