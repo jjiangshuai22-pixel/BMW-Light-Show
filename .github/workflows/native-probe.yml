@@ -1,0 +1,38 @@
+name: Native SDK probe
+
+on: [push, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: NBTFoundry/template
+          path: app
+          persist-credentials: false
+
+      - id: pins
+        run: echo "sdk=$(cat app/release/sdk.ref)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: NBTFoundry/sdk
+          ref: ${{ steps.pins.outputs.sdk }}
+          path: sdk
+          submodules: recursive
+          persist-credentials: false
+
+      - run: make -C sdk toolchain
+
+      - run: make -C app -j2 module
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upstream-native-probe
+          path: app/build/nbt-myapp.so
+          if-no-files-found: error
